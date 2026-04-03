@@ -1,0 +1,477 @@
+name: Smart Agriculture IoT Platform CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  release:
+    types: [published]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # Code Quality and Security
+  code-quality:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r 3-backend/requirements.txt
+        pip install flake8 black isort mypy bandit safety
+
+    - name: Run Black (code formatting)
+      run: black --check 3-backend/app/
+
+    - name: Run isort (import sorting)
+      run: isort --check-only 3-backend/app/
+
+    - name: Run flake8 (linting)
+      run: flake8 3-backend/app/
+
+    - name: Run mypy (type checking)
+      run: mypy 3-backend/app/
+
+    - name: Run bandit (security linter)
+      run: bandit -r 3-backend/app/
+
+    - name: Run safety (dependency security)
+      run: safety check
+
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: '3.16.0'
+
+    - name: Install Flutter dependencies
+      run: |
+        cd 5-mobile-app
+        flutter pub get
+
+    - name: Analyze Flutter code
+      run: |
+        cd 5-mobile-app
+        flutter analyze
+
+    - name: Run Flutter tests
+      run: |
+        cd 5-mobile-app
+        flutter test
+
+  # Backend Testing
+  backend-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test_agri_iot
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r 3-backend/requirements.txt
+        pip install pytest pytest-asyncio pytest-cov
+
+    - name: Run unit tests
+      env:
+        DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/test_agri_iot
+        REDIS_URL: redis://localhost:6379/0
+        INFLUXDB_URL: http://localhost:8086
+        SECRET_KEY: test-secret-key
+      run: |
+        cd 3-backend
+        pytest tests/unit/ -v --cov=app --cov-report=xml
+
+    - name: Run integration tests
+      env:
+        DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/test_agri_iot
+        REDIS_URL: redis://localhost:6379/0
+        INFLUXDB_URL: http://localhost:8086
+        SECRET_KEY: test-secret-key
+      run: |
+        cd 3-backend
+        pytest tests/integration/ -v --cov=app --cov-report=xml --cov-append
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: 3-backend/coverage.xml
+        flags: backend
+        name: backend-coverage
+
+  # Hardware/Firmware Testing
+  firmware-tests:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up PlatformIO
+      run: pip install --upgrade platformio
+
+    - name: Run firmware tests
+      run: |
+        cd 1-hardware/esp32-firmware
+        pio test -e esp32dev
+
+    - name: Build firmware
+      run: |
+        cd 1-hardware/esp32-firmware
+        pio run -e esp32dev
+
+    - name: Check firmware size
+      run: |
+        cd 1-hardware/esp32-firmware
+        pio run -t size -e esp32dev
+
+  # Mobile App Testing
+  mobile-tests:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: '3.16.0'
+
+    - name: Install Flutter dependencies
+      run: |
+        cd 5-mobile-app
+        flutter pub get
+
+    - name: Run widget tests
+      run: |
+        cd 5-mobile-app
+        flutter test --coverage
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: 5-mobile-app/coverage/lcov.info
+        flags: mobile
+        name: mobile-coverage
+
+    - name: Build Android APK
+      run: |
+        cd 5-mobile-app
+        flutter build apk --debug
+
+    - name: Build iOS (simulator)
+      run: |
+        cd 5-mobile-app
+        flutter build ios --simulator
+
+  # AI/ML Model Testing
+  ai-ml-tests:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r 4-ai-ml/requirements.txt
+        pip install pytest pytest-cov
+
+    - name: Run AI/ML tests
+      run: |
+        cd 4-ai-ml
+        pytest tests/ -v --cov=models --cov-report=xml
+
+    - name: Test model inference
+      run: |
+        cd 4-ai-ml
+        python -c "
+        from models.pest_detection_model import PestDetectionModel
+        from models.growth_stage_model import CropGrowthStageModel
+        from models.soil_health_model import SoilHealthModel
+        print('All models loaded successfully')
+        "
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: 4-ai-ml/coverage.xml
+        flags: ai-ml
+        name: ai-ml-coverage
+
+  # Security Scanning
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Run Trivy vulnerability scanner
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
+
+    - name: Upload Trivy scan results to GitHub Security tab
+      uses: github/codeql-action/upload-sarif@v2
+      with:
+        sarif_file: 'trivy-results.sarif'
+
+    - name: Run OWASP ZAP Baseline Scan
+      uses: zaproxy/action-baseline@v0.10.0
+      with:
+        target: 'http://localhost:8000'
+
+  # Build and Push Docker Images
+  build-and-push:
+    needs: [code-quality, backend-tests, firmware-tests, mobile-tests, ai-ml-tests]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'release'
+    outputs:
+      backend-image: ${{ steps.backend-meta.outputs.tags }}
+      frontend-image: ${{ steps.frontend-meta.outputs.tags }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Log in to Container Registry
+      uses: docker/login-action@v3
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Extract metadata for backend
+      id: backend-meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/backend
+        tags: |
+          type=ref,event=branch
+          type=ref,event=pr
+          type=sha,prefix={{branch}}-
+          type=raw,value=latest,enable={{is_default_branch}}
+
+    - name: Build and push backend image
+      uses: docker/build-push-action@v5
+      with:
+        context: 3-backend
+        push: true
+        tags: ${{ steps.backend-meta.outputs.tags }}
+        labels: ${{ steps.backend-meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        platforms: linux/amd64,linux/arm64
+
+    - name: Extract metadata for frontend
+      id: frontend-meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/frontend
+        tags: |
+          type=ref,event=branch
+          type=ref,event=pr
+          type=sha,prefix={{branch}}-
+          type=raw,value=latest,enable={{is_default_branch}}
+
+    - name: Build and push frontend image
+      uses: docker/build-push-action@v5
+      with:
+        context: 5-mobile-app
+        push: true
+        tags: ${{ steps.frontend-meta.outputs.tags }}
+        labels: ${{ steps.frontend-meta.outputs.labels }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        platforms: linux/amd64,linux/arm64
+
+  # Deploy to Staging
+  deploy-staging:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/develop'
+    environment: staging
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up kubectl
+      uses: azure/setup-kubectl@v3
+      with:
+        version: 'v1.28.0'
+
+    - name: Configure kubectl
+      run: |
+        echo "${{ secrets.KUBE_CONFIG_STAGING }}" | base64 -d > kubeconfig
+        export KUBECONFIG=kubeconfig
+
+    - name: Deploy to staging
+      run: |
+        export KUBECONFIG=kubeconfig
+        kubectl set image deployment/backend-api backend-api=${{ needs.build-and-push.outputs.backend-image }} -n agri-platform-staging
+        kubectl set image deployment/frontend frontend=${{ needs.build-and-push.outputs.frontend-image }} -n agri-platform-staging
+        kubectl rollout status deployment/backend-api -n agri-platform-staging
+        kubectl rollout status deployment/frontend -n agri-platform-staging
+
+    - name: Run smoke tests
+      run: |
+        # Wait for deployment to be ready
+        kubectl wait --for=condition=available --timeout=300s deployment/backend-api -n agri-platform-staging
+        
+        # Run basic health checks
+        kubectl get pods -n agri-platform-staging
+        kubectl get services -n agri-platform-staging
+
+  # Deploy to Production
+  deploy-production:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: github.event_name == 'release'
+    environment: production
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up kubectl
+      uses: azure/setup-kubectl@v3
+      with:
+        version: 'v1.28.0'
+
+    - name: Configure kubectl
+      run: |
+        echo "${{ secrets.KUBE_CONFIG_PRODUCTION }}" | base64 -d > kubeconfig
+        export KUBECONFIG=kubeconfig
+
+    - name: Deploy to production
+      run: |
+        export KUBECONFIG=kubeconfig
+        kubectl set image deployment/backend-api backend-api=${{ needs.build-and-push.outputs.backend-image }} -n agri-platform
+        kubectl set image deployment/frontend frontend=${{ needs.build-and-push.outputs.frontend-image }} -n agri-platform
+        kubectl rollout status deployment/backend-api -n agri-platform
+        kubectl rollout status deployment/frontend -n agri-platform
+
+    - name: Run production smoke tests
+      run: |
+        # Wait for deployment to be ready
+        kubectl wait --for=condition=available --timeout=600s deployment/backend-api -n agri-platform
+        
+        # Run health checks
+        kubectl get pods -n agri-platform
+        kubectl get services -n agri-platform
+        
+        # Test API endpoints
+        kubectl port-forward service/backend-api-service 8000:8000 -n agri-platform &
+        sleep 10
+        curl -f http://localhost:8000/health || exit 1
+
+    - name: Notify Slack
+      uses: 8398a7/action-slack@v3
+      with:
+        status: ${{ job.status }}
+        channel: '#deployments'
+        webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+
+  # Performance Testing
+  performance-test:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/develop'
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up k6
+      run: |
+        sudo gpg -k
+        sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+        echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+        sudo apt-get update
+        sudo apt-get install k6
+
+    - name: Run performance tests
+      run: |
+        k6 run --out json=performance-results.json tests/performance/load-test.js
+
+    - name: Upload performance results
+      uses: actions/upload-artifact@v3
+      with:
+        name: performance-results
+        path: performance-results.json
+
+  # End-to-End Testing
+  e2e-tests:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/develop'
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Flutter
+      uses: subosito/flutter-action@v2
+      with:
+        flutter-version: '3.16.0'
+
+    - name: Install Flutter dependencies
+      run: |
+        cd 5-mobile-app
+        flutter pub get
+
+    - name: Run integration tests
+      run: |
+        cd 5-mobile-app
+        flutter test integration_test/ --dart-define=STAGING_URL=https://staging-api.agriplatform.com
+
+    - name: Upload test results
+      uses: actions/upload-artifact@v3
+      with:
+        name: e2e-test-results
+        path: 5-mobile-app/test_results/

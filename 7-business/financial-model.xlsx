@@ -1,0 +1,47 @@
+This is a placeholder for the Excel financial model file. In a real implementation, this would be a comprehensive Excel workbook containing:
+
+1. **Assumptions Sheet**
+   - Market growth rates
+   - Customer acquisition costs
+   - Churn rates
+   - Pricing assumptions
+   - Cost per unit calculations
+
+2. **Revenue Forecast**
+   - Hardware sales projections
+   - Software subscription revenue
+   - Professional services revenue
+   - Data monetization
+
+3. **Cost Structure**
+   - Hardware manufacturing costs
+   - Software development costs
+   - Sales & marketing expenses
+   - G&A expenses
+   - R&D investments
+
+4. **Financial Statements**
+   - Income Statement (5 years)
+   - Balance Sheet (5 years)
+   - Cash Flow Statement (5 years)
+
+5. **Key Metrics Dashboard**
+   - LTV:CAC ratios
+   - ARR and MRR
+   - Gross margins
+   - EBITDA margins
+   - Break-even analysis
+
+6. **Scenario Analysis**
+   - Base case projections
+   - Best case scenarios
+   - Worst case scenarios
+   - Sensitivity analysis
+
+7. **Funding Requirements**
+   - Use of proceeds
+   - Runway calculations
+   - Burn rate analysis
+   - Capital efficiency metrics
+
+The file would be created using Excel with proper formulas, charts, and professional formatting for investor presentations.
